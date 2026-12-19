@@ -1,0 +1,22 @@
+/* v0.20 candidata: nucleo PURO del lector de codigos de barras (sin DOM, sin red). Valida y normaliza EAN-13/EAN-8/UPC-A/UPC-E, descarta lecturas con digito de control
+   incorrecto (un codigo mal leido NUNCA llega a la consulta), exige lecturas CONSISTENTES en varios fotogramas y evita duplicados (mismo codigo en un intervalo). */
+const sumCheck=(d,w)=>d.reduce((a,v,i)=>a+v*w[i%2],0);
+/* digito de control GS1: pesos 3,1,3,1... contando desde el digito mas a la derecha (sin el de control) */
+export function gs1Check(body){const d=[...String(body)].map(Number);let s=0;for(let i=d.length-1,k=0;i>=0;i--,k++)s+=d[i]*(k%2===0?3:1);return (10-s%10)%10;}
+export function isValidGtin(code){return /^\d{8}$|^\d{12}$|^\d{13}$|^\d{14}$/.test(code)&&gs1Check(code.slice(0,-1))===Number(code.slice(-1));}
+/* UPC-E (8 cifras, empieza por 0/1) -> UPC-A (12) */
+export function upcEtoA(e){if(!/^[01]\d{7}$/.test(e))return null;const ns=e[0],d=e.slice(1,7),chk=e[7];let m;const l=d[5];if('012'.includes(l))m=d[0]+d[1]+l+'0000'+d[2]+d[3]+d[4];else if(l==='3')m=d[0]+d[1]+d[2]+'00000'+d[3]+d[4];else if(l==='4')m=d[0]+d[1]+d[2]+d[3]+'00000'+d[4];else m=d[0]+d[1]+d[2]+d[3]+d[4]+'0000'+l;return ns+m+chk;}
+/* Devuelve {code,format} con el codigo normalizado a EAN-13 (UPC-A -> 0+UPC-A; GTIN-14 se conserva), o null si no es un codigo de producto valido. */
+export function normalizeProductCode(raw,fmt){const s=String(raw==null?'':raw).trim().replace(/[\s-]/g,'');if(!/^\d+$/.test(s))return null;
+ if(s.length===13&&isValidGtin(s))return {code:s,format:'EAN-13'};
+ if(s.length===12&&isValidGtin(s))return {code:'0'+s,format:'UPC-A'};
+ if(s.length===8&&fmt&&/upc_e/i.test(fmt)){const a=upcEtoA(s);return a&&isValidGtin(a)?{code:'0'+a,format:'UPC-E'}:null;} // el digito de control de UPC-E es el del UPC-A expandido
+ if(s.length===8&&isValidGtin(s))return {code:s,format:'EAN-8'};
+ if(s.length===14&&isValidGtin(s))return {code:s,format:'GTIN-14'};return null;}
+/* Detector de duplicados: acepta un codigo cuando se ha leido `need` veces seguidas (consistencia entre fotogramas), y no vuelve a aceptar el MISMO codigo hasta pasados `holdMs`. */
+export function createScanFilter({need=2,holdMs=4000,windowMs=1500,now=()=>Date.now()}={}){let last=null,streak=0,lastAt=0;const accepted=new Map();
+ return {push(code){const t=now();if(!code){return null;}if(code===last&&t-lastAt<=windowMs)streak++;else{last=code;streak=1;}lastAt=t;
+   if(streak<need)return null;const prev=accepted.get(code);if(prev!==undefined&&t-prev<holdMs){accepted.set(code,prev);return {duplicate:true,code};}accepted.set(code,t);streak=0;return {accepted:true,code};},
+  reset(){last=null;streak=0;lastAt=0;accepted.clear();}};}
+/* Texto de ayuda segun la lectura (para mostrar al usuario) */
+export function describeScan(r){return r.duplicate?'Código ya leído: '+r.code:'Código leído: '+r.code;}

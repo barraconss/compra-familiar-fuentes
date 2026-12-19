@@ -37,7 +37,8 @@ export const paddleIsLive=()=>live!==null;
 export async function readTicketPaddle(file,{onProgress,signal,timeoutMs=PADDLE_LIMITS.timeoutMs}={}){
  const stopped=()=>{if(signal&&signal.aborted)throw Error('Lectura cancelada.');};stopped();const t0=performance.now(),m0=mem();
  if(!file||file.size>PADDLE_LIMITS.maxBytes)throw Error('El archivo es demasiado grande para leerlo en el teléfono (máximo 12 MB).');
- const bytes=new Uint8Array(await file.arrayBuffer()),type=sniffType(bytes);if(!['image/jpeg','image/png'].includes(type))throw Error('El lector avanzado lee fotos JPG o PNG.');
+ /* MEMORIA (v0.20 cierre): solo se leen los primeros bytes para reconocer el formato y el archivo se pasa SIN copiarlo al heap de JavaScript (antes: una copia completa + otra en un Blob, ~2 x 4-12 MB). Medido: reducir la imagen antes de leerla o bajar el limite de deteccion ahorra solo ~15 % de memoria pero hace perder aciertos (articulos reales 22/25 -> 14-17/25), por eso NO se hace. */
+ const type=sniffType(new Uint8Array(await file.slice(0,16).arrayBuffer()));if(!['image/jpeg','image/png'].includes(type))throw Error('El lector avanzado lee fotos JPG o PNG.');
  const sup=paddleSupport();if(!sup.ok)throw Error('lector avanzado no disponible: '+sup.why.join(', '));
  let to=null,rejectStop;const stopP=new Promise((_,rej)=>{rejectStop=rej;});stopP.catch(()=>{});const guard=p=>Promise.race([p,stopP]);
  const onAbort=()=>rejectStop(Error('Lectura cancelada.'));if(signal)signal.addEventListener('abort',onAbort,{once:true});let timedOut=false;to=setTimeout(()=>{timedOut=true;rejectStop(Error('timeout'));},timeoutMs);
@@ -46,7 +47,7 @@ export async function readTicketPaddle(file,{onProgress,signal,timeoutMs=PADDLE_
   const cp=PaddleOCR.create({worker:true,ortOptions:{backend:'wasm',wasmPaths:BASE+'ort/',numThreads:1,simd:true},textDetectionModelName:'PP-OCRv6_tiny_det',textDetectionModelAsset:{url:BASE+'models/PP-OCRv6_tiny_det_onnx_infer.tar'},textRecognitionModelName:'PP-OCRv6_tiny_rec',textRecognitionModelAsset:{url:BASE+'models/PP-OCRv6_tiny_rec_onnx_infer.tar'},textDetectionBatchSize:1,textRecognitionBatchSize:6});
   cp.then(o=>{if(signal&&signal.aborted||timedOut){try{o.dispose();}catch{}}},()=>{});live=await guard(cp);const t1=performance.now();
   onProgress&&onProgress({status:'Leyendo el ticket con el lector avanzado…'});stopped();
-  const [res]=await guard(live.predict(new Blob([bytes],{type}),{textDetLimitType:'max',textDetLimitSideLen:PADDLE_LIMITS.sideLen}));const ocrMs=Math.round(performance.now()-t1);
+  const [res]=await guard(live.predict(file.slice(0,file.size,type),{textDetLimitType:'max',textDetLimitSideLen:PADDLE_LIMITS.sideLen}));const ocrMs=Math.round(performance.now()-t1);
   const items=(res&&res.items||[]).map(i=>({text:i.text,score:i.score,poly:i.poly})),lines=rowsFromBoxes(items);
   const meanConf=lines.length?Math.round(lines.reduce((a,l)=>a+l.conf,0)/lines.length):0,m1=mem();
   return {lines,passes:[lines],source:'ocr-paddle',engine:'paddle',pages:1,quality:{sharpness:null,blurry:false,meanConf,empty:lines.length===0},stats:{ms:Math.round(performance.now()-t0),ocrMs,heapMB:m1,heapDeltaMB:m0!==null&&m1!==null?m1-m0:null,boxes:items.length}};}

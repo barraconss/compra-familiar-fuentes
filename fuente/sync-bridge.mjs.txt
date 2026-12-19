@@ -11,7 +11,7 @@ const rejected=e=>![408,429].includes(Number(e?.status))&&(e?.name==='AuthSessio
 export const shared={db:null,scope:()=>({uid:null,home:null,verified:false}),_l:[],onChange(fn){this._l.push(fn);},_emit(){for(const f of this._l)try{f();}catch{}}};
 const safe=conf?.enabled===true&&(conf.env!=='family'||!!conf.householdId)&&(!conf.householdId||/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conf.householdId))&&conf.supabaseUrl==='https://proyecto-ejemplo.invalid'&&/^sb_publishable_/.test(conf.publishableKey)&&window.supabase&&navigator.locks;
 $('cf-cloud-add').disabled=true;$('cf-google-login').disabled=!safe;
-if(!safe){const text='Candidata v0.18.3 desconectada. La lista local sigue disponible. No se envían datos.';say(text);notice(text);}
+if(!safe){const text='Candidata v0.20.0 desconectada. La lista local sigue disponible. No se envían datos.';say(text);notice(text);}
 else {
  const refName=new URL(conf.supabaseUrl).hostname.split('.')[0],vKey='sb-'+refName+'-auth-token-code-verifier',ATT='cf-login-attempt',qs0=new URLSearchParams(location.search);
  const returned=qs0.has('code')||qs0.has('error')||qs0.has('error_description');

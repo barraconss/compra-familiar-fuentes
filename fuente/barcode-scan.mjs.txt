@@ -1,0 +1,39 @@
+/* v0.20 candidata (cierre): lector de codigos por camara. 1) Si el navegador tiene BarcodeDetector (Chrome/Android) se usa el NATIVO. 2) Si NO lo tiene (Safari/iPhone, Firefox, Chrome de escritorio)
+   se usa el DECODIFICADOR PROPIO (barcode-decode.mjs, sin librerias de terceros) sobre los fotogramas de la camara o sobre una foto. 3) Si tampoco hay camara, queda la foto del codigo o escribirlo a mano.
+   Sin red; la imagen no sale del telefono. Reglas: solo EAN-13/EAN-8/UPC-A/UPC-E con digito de control correcto; hace falta leer el MISMO codigo en 2 fotogramas seguidos; no se repite el mismo codigo en 4 s;
+   poca luz: se ofrece la linterna si existe; se pausa si la pagina esta oculta y se libera la camara al parar. */
+import {normalizeProductCode,createScanFilter} from './barcode-core.mjs';
+import {decodeBarcode,toLuminance} from './barcode-decode.mjs';
+export const SCAN_FORMATS=['ean_13','ean_8','upc_a','upc_e'];
+export const nativeDetectorAvailable=(env=globalThis)=>!!env.BarcodeDetector;
+export function cameraAvailable(env=globalThis){return !!(env.navigator&&env.navigator.mediaDevices&&env.navigator.mediaDevices.getUserMedia);}
+/* hay lector por camara (nativo o propio) */
+export function scannerSupported(env=globalThis){return cameraAvailable(env);}
+const validDigits=d=>!!normalizeProductCode(d,d.length===8?'ean_8':'ean_13');
+/* Decodificador propio sobre una fuente dibujable (video, ImageBitmap, canvas). maxSide limita el tamano de trabajo. */
+function makeCanvas(env,w,h){if(env.OffscreenCanvas)return new env.OffscreenCanvas(w,h);const c=env.document.createElement('canvas');c.width=w;c.height=h;return c;}
+export function ownDecode(source,env=globalThis,maxSide=1280,cache=null){const sw=source.videoWidth||source.naturalWidth||source.width,sh=source.videoHeight||source.naturalHeight||source.height;if(!sw||!sh)return null;
+ const k=Math.min(1,maxSide/Math.max(sw,sh)),w=Math.max(1,Math.round(sw*k)),h=Math.max(1,Math.round(sh*k)),cv=(cache&&cache.w===w&&cache.h===h)?cache.cv:makeCanvas(env,w,h),cx=cv.getContext('2d',{willReadFrequently:true});if(cache){cache.cv=cv;cache.w=w;cache.h=h;}cx.drawImage(source,0,0,w,h);
+ const img=cx.getImageData(0,0,w,h),r=decodeBarcode(toLuminance(img.data,w,h),w,h,{validate:validDigits});return r?{rawValue:r.digits,format:r.len===8?'ean_8':'ean_13'}:null;}
+/* Lee un codigo de una imagen (foto o captura). Devuelve {code,format}|null. Prueba el detector nativo y, si no encuentra nada, el propio (a dos tamanos). */
+export async function scanImage(source,env=globalThis){
+ if(env.BarcodeDetector){try{const det=new env.BarcodeDetector({formats:SCAN_FORMATS});const r=await det.detect(source);for(const b of r||[]){const n=normalizeProductCode(b.rawValue,b.format);if(n)return n;}}catch{}}
+ for(const side of [2000,1000]){try{const b=ownDecode(source,env,side);if(b){const n=normalizeProductCode(b.rawValue,b.format);if(n)return n;}}catch{}}
+ return null;}
+/* startScanner({video,onCode,onStatus,env,intervalMs,filter}) -> {stop(),setTorch(on),canTorch,mode,stats}   (onCode se llama UNA vez por codigo aceptado) */
+export async function startScanner({video,onCode,onStatus=()=>{},env=globalThis,intervalMs,filter=createScanFilter(),lowLightHintMs=5000}){
+ if(!scannerSupported(env))throw Object.assign(Error('Este navegador no puede abrir la cámara: elige una foto del código o escríbelo a mano.'),{code:'unsupported'});
+ let stream;try{stream=await env.navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});}
+ catch(e){throw Object.assign(Error(e&&e.name==='NotAllowedError'?'No hay permiso para usar la cámara. Puedes elegir una foto del código o escribirlo a mano.':'No se pudo abrir la cámara. Puedes elegir una foto del código o escribirlo a mano.'),{code:'camera'});}
+ const track=stream.getVideoTracks&&stream.getVideoTracks()[0],caps=track&&track.getCapabilities?track.getCapabilities():{};video.srcObject=stream;video.setAttribute('playsinline','');video.muted=true;try{await Promise.race([video.play(),new Promise(r=>setTimeout(r,2000))]);}catch{}
+ const native=nativeDetectorAvailable(env),mode=native?'nativo':'propio',det=native?new env.BarcodeDetector({formats:SCAN_FORMATS}):null,every=intervalMs||(native?250:350);
+ const fcache={};let alive=true,busy=false,reads=0,frames=0,errors=0;const t0=Date.now();let hinted=false;
+ try{if(track&&caps.focusMode&&caps.focusMode.includes('continuous'))await track.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch{}
+ const timer=setInterval(async()=>{if(!alive||busy)return;if(env.document&&env.document.hidden)return;busy=true;frames++;
+  try{const found=native?await det.detect(video):[ownDecode(video,env,960,fcache)].filter(Boolean);let code=null;for(const b of found||[]){const n=normalizeProductCode(b.rawValue,b.format);if(n){code=n.code;break;}}
+   const r=filter.push(code);if(r&&r.accepted){reads++;onCode(r.code);}else if(r&&r.duplicate)onStatus('Ya leído: '+r.code);
+   if(!hinted&&!reads&&Date.now()-t0>lowLightHintMs){hinted=true;onStatus(caps.torch?'No se lee nada: acerca el código, evita reflejos o activa la linterna.':'No se lee nada: acerca el código y evita reflejos. Si no, elige una foto o escríbelo a mano.');}}
+  catch(e){errors++;if(errors>20){onStatus('El lector falla: elige una foto del código o escríbelo a mano.');clearInterval(timer);}}finally{busy=false;}},every);
+ return {canTorch:!!caps.torch,mode,stats:()=>({frames,reads,errors}),
+  async setTorch(on){if(!caps.torch||!track)return false;try{await track.applyConstraints({advanced:[{torch:!!on}]});return true;}catch{return false;}},
+  stop(){alive=false;clearInterval(timer);try{stream.getTracks().forEach(t=>t.stop());}catch{}try{video.srcObject=null;}catch{}}};}

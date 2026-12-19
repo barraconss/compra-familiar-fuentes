@@ -1,0 +1,30 @@
+/* v0.20 candidata: catalogo de productos con Open Food Facts (OFF) y CACHE LOCAL.
+   PRIVACIDAD: lo unico que sale del dispositivo es el codigo de barras del producto consultado (dato publico); nunca compras, importes, comercios, listas ni identidades.
+   La peticion va sin cookies ni credenciales (credentials:'omit') y sin cabecera Referer (referrerPolicy:'no-referrer').
+   LICENCIA: los datos de OFF son ODbL 1.0 y las imagenes CC BY-SA: se guarda y muestra la atribucion. Solo se guardan campos de una lista blanca y con tamano acotado.
+   CACHE: positivos 30 dias, negativos (no encontrado) 1 dia, maximo 300 fichas (se descartan las mas antiguas). Si no hay red se sirve la ficha en cache aunque haya caducado, marcada como tal. */
+import {normalizeProductCode} from './barcode-core.mjs';
+export const OFF_ORIGIN='https://world.openfoodfacts.org',OFF_ATTRIBUTION='Datos de Open Food Facts (ODbL 1.0), aportados por colaboradores. Pueden contener errores: comprueba el envase.';
+const KEY='cf_off_cache_v1',TTL_POS=30*864e5,TTL_NEG=864e5,MAX=300;
+const FIELDS='code,product_name,product_name_es,brands,quantity,nutriments,ingredients_text_es,ingredients_text,nutriscore_grade,nova_group,image_front_small_url';
+const NUT=['energy-kcal_100g','proteins_100g','carbohydrates_100g','fat_100g','sugars_100g','saturated-fat_100g','fiber_100g','salt_100g','calcium_100g','iron_100g','potassium_100g','magnesium_100g','vitamin-c_100g','vitamin-d_100g','vitamin-b12_100g'];
+const str=(v,n)=>typeof v==='string'?v.replace(/[\u0000-\u001f<>]/g,' ').slice(0,n):'';
+/* Reduce la ficha de OFF a los campos conocidos (lista blanca) y los acota. */
+export function slimProduct(p,code){if(!p||typeof p!=='object')return null;const n={};for(const k of NUT){const v=Number(p.nutriments&&p.nutriments[k]);if(Number.isFinite(v)&&v>=0&&v<1e6)n[k]=v;}
+ const img=typeof p.image_front_small_url==='string'&&/^https:\/\/images\.openfoodfacts\.org\//.test(p.image_front_small_url)?p.image_front_small_url.slice(0,300):'';
+ return {code:String(code),product_name:str(p.product_name,200),product_name_es:str(p.product_name_es,200),brands:str(p.brands,200),quantity:str(p.quantity,80),nutriments:n,ingredients_text_es:str(p.ingredients_text_es,3000),ingredients_text:str(p.ingredients_text,3000),nutriscore_grade:/^[a-eA-E]$/.test(p.nutriscore_grade||'')?String(p.nutriscore_grade).toLowerCase():'',nova_group:[1,2,3,4].includes(Number(p.nova_group))?Number(p.nova_group):null,image:img};}
+function loadCache(store){try{const o=JSON.parse(store.getItem(KEY)||'{}');return o&&typeof o==='object'&&!Array.isArray(o)?o:{};}catch{return {};}}
+function saveCache(store,c){const keys=Object.keys(c);if(keys.length>MAX){keys.sort((a,b)=>(c[a].t||0)-(c[b].t||0));for(const k of keys.slice(0,keys.length-MAX))delete c[k];}try{store.setItem(KEY,JSON.stringify(c));}catch{try{store.removeItem(KEY);}catch{}}}
+export function cacheStats(store){const c=loadCache(store);return {entries:Object.keys(c).length};}
+export function clearCache(store){try{store.removeItem(KEY);}catch{}}
+/* lookupBarcode(rawCode,{fetch,store,now,timeoutMs}) -> {status:'ok'|'notfound'|'invalid'|'offline',source:'cache'|'network'|'stale',product,attribution}
+   Solo consulta codigos con digito de control correcto. */
+export async function lookupBarcode(raw,{fetch:f=globalThis.fetch&&globalThis.fetch.bind(globalThis),store=globalThis.localStorage,now=()=>Date.now(),timeoutMs=12000}={}){
+ const nc=normalizeProductCode(raw);if(!nc)return {status:'invalid',attribution:OFF_ATTRIBUTION};const code=nc.code,t=now(),c=store?loadCache(store):{},e=c[code];
+ if(e&&t-e.t<(e.p?TTL_POS:TTL_NEG))return e.p?{status:'ok',source:'cache',product:e.p,attribution:OFF_ATTRIBUTION}:{status:'notfound',source:'cache',attribution:OFF_ATTRIBUTION};
+ try{if(!f)throw Error('sin fetch');const ac=typeof AbortController!=='undefined'?new AbortController():null,to=ac?setTimeout(()=>ac.abort(),timeoutMs):null;let res;
+  try{res=await f(OFF_ORIGIN+'/api/v2/product/'+encodeURIComponent(code)+'.json?fields='+encodeURIComponent(FIELDS),{signal:ac&&ac.signal,credentials:'omit',referrerPolicy:'no-referrer',headers:{Accept:'application/json'}});}finally{if(to)clearTimeout(to);}
+  if(res.status===404){if(store){c[code]={t,p:null};saveCache(store,c);}return {status:'notfound',source:'network',attribution:OFF_ATTRIBUTION};}
+  if(!res.ok)throw Error('HTTP '+res.status);const data=await res.json();const p=data&&data.status===1&&data.product?slimProduct(data.product,code):null;
+  if(store){c[code]={t,p};saveCache(store,c);}return p?{status:'ok',source:'network',product:p,attribution:OFF_ATTRIBUTION}:{status:'notfound',source:'network',attribution:OFF_ATTRIBUTION};}
+ catch(err){if(e&&e.p)return {status:'ok',source:'stale',product:e.p,attribution:OFF_ATTRIBUTION,note:'Sin conexión: ficha guardada en este dispositivo (puede estar desactualizada).'};return {status:'offline',attribution:OFF_ATTRIBUTION,error:String(err&&err.message||err).slice(0,80)};}}

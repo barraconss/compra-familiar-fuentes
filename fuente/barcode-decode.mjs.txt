@@ -1,0 +1,56 @@
+/* v0.20 (cierre): DECODIFICADOR PROPIO de codigos EAN-13 / EAN-8 / UPC-A para cuando el navegador NO tiene BarcodeDetector (Safari/iPhone, Firefox, Chrome de escritorio).
+   Sin librerias de terceros, sin red, sin DOM: recibe luminancia (0-255) y devuelve las cifras. Lee lineas de barrido a varios angulos (codigo inclinado o en vertical), con dos binarizaciones
+   (umbral local y global) y en ambos sentidos. Cualquier lectura se valida DESPUES con el digito de control (normalizeProductCode), asi que un codigo mal leido no llega nunca a la consulta. */
+const LBITS=['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+const runsOf=bits=>{const r=[];let c=bits[0],n=0;for(const b of bits){if(b===c)n++;else{r.push(n);c=b;n=1;}}r.push(n);return r;};
+const L=LBITS.map(s=>runsOf([...s].map(Number)));            /* espacio,barra,espacio,barra (mitad izquierda, paridad impar) */
+/* R = complemento de L (mismas longitudes de tramo, color invertido); G = R leido al reves (empieza por espacio). */
+const Gx=LBITS.map(s=>{const R=[...s].map(c=>1-Number(c));return runsOf(R.slice().reverse());});
+const FIRST=['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+const ND=L.length;
+function matchDigit(r,sets){const t=r[0]+r[1]+r[2]+r[3];if(t<=0)return null;let best=null,be=1e9;for(const [name,tab] of sets){for(let d=0;d<ND;d++){const p=tab[d];let e=0;for(let k=0;k<4;k++)e+=Math.abs(r[k]*7/t-p[k]);if(e<be){be=e;best={d,set:name};}}}
+ return be<=0.95?best:null;}
+const near=(v,u,lo=0.5,hi=1.8)=>v>=u*lo&&v<=u*hi;
+/* coherencia de escala: cada cifra mide 7 modulos y el modulo debe ser parecido al de la guarda de inicio (descarta ruido que casualmente encaja con un patron) */
+const unitOk=(q,u)=>{const m=(q[0]+q[1]+q[2]+q[3])/7;return m>=u*0.6&&m<=u*1.6;};
+/* runs: anchuras alternas; c0: 1 si el primer tramo es barra. Devuelve cadena de cifras o null */
+function decodeRuns(runs,c0){const n=runs.length;
+ for(let i=1;i+43<=n;i++){if(((i%2===0)?c0:1-c0)!==1)continue;const a=runs[i],b=runs[i+1],c=runs[i+2],u=(a+b+c)/3;if(u<1)continue;if(!(near(a,u)&&near(b,u)&&near(c,u)))continue;if(runs[i-1]<u*2.2)continue;
+  /* EAN-13 / UPC-A: 3+24+5+24+3 = 59 tramos; EAN-8: 3+16+5+16+3 = 43 */
+  for(const half of [6,4]){const need=3+half*4+5+half*4+3;if(i+need>n)continue;let p=i+3,digits=[],par='',ok=true;
+   for(let k=0;k<half&&ok;k++){const q=runs.slice(p,p+4),m=matchDigit(q,half===4?[['L',L]]:[['L',L],['G',Gx]]);if(!m||!unitOk(q,u)){ok=false;break;}digits.push(m.d);par+=m.set;p+=4;}
+   if(!ok)continue;const mid=runs.slice(p,p+5),mu=(mid[0]+mid[1]+mid[2]+mid[3]+mid[4])/5;if(!mid.every(v=>near(v,mu,0.4,2.2)))continue;p+=5;
+   const right=[];for(let k=0;k<half&&ok;k++){const q=runs.slice(p,p+4),m=matchDigit(q,[['R',L]]);if(!m||!unitOk(q,u)){ok=false;break;}right.push(m.d);p+=4;}
+   if(!ok)continue;const e=runs.slice(p,p+3),eu=(e[0]+e[1]+e[2])/3;if(!(near(e[0],eu,0.4,2.2)&&near(e[1],eu,0.4,2.2)&&near(e[2],eu,0.4,2.2)))continue;
+   if(half===6){const f=FIRST.indexOf(par);if(f<0)continue;return String(f)+digits.join('')+right.join('');}
+   return digits.join('')+right.join('');}}
+ return null;}
+function binarize(vals,mode){const n=vals.length;const bits=new Uint8Array(n);
+ if(mode==='global'){let lo=255,hi=0;for(const v of vals){if(v<lo)lo=v;if(v>hi)hi=v;}if(hi-lo<40)return null;const t=(lo+hi)/2;for(let i=0;i<n;i++)bits[i]=vals[i]<t?1:0;return bits;}
+ if(mode==='minmax'){/* punto medio entre el minimo y el maximo LOCALES: aguanta sombras y barras borrosas mejor que la media */
+  const B=8,nb=Math.ceil(n/B),bmin=new Float64Array(nb).fill(255),bmax=new Float64Array(nb);for(let i=0;i<n;i++){const k=(i/B)|0;if(vals[i]<bmin[k])bmin[k]=vals[i];if(vals[i]>bmax[k])bmax[k]=vals[i];}
+  const R=Math.max(3,Math.round(n/B/12));for(let i=0;i<n;i++){const k=(i/B)|0;let a=255,b=0;for(let j=Math.max(0,k-R);j<=Math.min(nb-1,k+R);j++){if(bmin[j]<a)a=bmin[j];if(bmax[j]>b)b=bmax[j];}bits[i]=b-a<30?0:vals[i]<(a+b)/2?1:0;}return bits;}
+ const W=Math.max(12,Math.round(n/10)),pre=new Float64Array(n+1);for(let i=0;i<n;i++)pre[i+1]=pre[i]+vals[i];let lo=255,hi=0;for(const v of vals){if(v<lo)lo=v;if(v>hi)hi=v;}if(hi-lo<40)return null;
+ for(let i=0;i<n;i++){const a=Math.max(0,i-W),b=Math.min(n,i+W+1);bits[i]=vals[i]<(pre[b]-pre[a])/(b-a)*0.96?1:0;}return bits;}
+function runsFromBits(bits){const r=[];let c=bits[0],k=0;for(let i=0;i<bits.length;i++){if(bits[i]===c)k++;else{r.push(k);c=bits[i];k=1;}}r.push(k);return {runs:r,c0:bits[0]};}
+function tryLine(vals){for(const mode of ['minmax','local','global']){const bits=binarize(vals,mode);if(!bits)continue;const {runs,c0}=runsFromBits(bits);if(runs.length<45)continue;
+  let s=decodeRuns(runs,c0);if(s)return s;const rev=runs.slice().reverse(),last=((runs.length-1)%2===0)?c0:1-c0;s=decodeRuns(rev,last);if(s)return s;}return null;}
+/* Muestrea una linea recta (nearest) que pasa por (cx,cy) con angulo ang (grados); devuelve los valores dentro de la imagen */
+function sampleLine(lum,w,h,cx,cy,ang){const rad=ang*Math.PI/180,dx=Math.cos(rad),dy=Math.sin(rad),half=Math.hypot(w,h)/2,out=[];let any=false;
+ for(let t=-half;t<=half;t+=1){const x=Math.round(cx+dx*t),y=Math.round(cy+dy*t);if(x<0||y<0||x>=w||y>=h){if(any)break;continue;}any=true;
+  /* media de 3 muestras perpendiculares: quita ruido sin emborronar las barras */
+  let s=0,c=0;for(let k=-3;k<=3;k++){const xx=Math.round(x-dy*k),yy=Math.round(y+dx*k);if(xx>=0&&yy>=0&&xx<w&&yy<h){s+=lum[yy*w+xx];c++;}}out.push(s/c);}
+ /* suavizado [1,2,1]/4 en la direccion de la linea */
+ const n=out.length,sm=new Array(n);for(let i=0;i<n;i++)sm[i]=(out[Math.max(0,i-1)]+2*out[i]+out[Math.min(n-1,i+1)])/4;return sm;}
+export const DEFAULT_ANGLES=[0,5,-5,10,-10,16,-16,24,-24,90,85,95,80,100,74,106];
+/* lum: Uint8Array|Uint8ClampedArray|Float32Array de w*h.
+   validate(digitos)->bool: normalmente el digito de control (normalizeProductCode). Solo las lecturas validas cuentan como «voto».
+   minVotes (por defecto 2): el MISMO codigo valido debe salir en al menos 2 lineas de barrido DISTINTAS; el ruido casi nunca da dos veces las mismas 13 cifras con digito de control correcto.
+   Devuelve {digits,len,angle,votes}|null */
+export function decodeBarcode(lum,w,h,{angles=DEFAULT_ANGLES,offsets=21,span=0.85,validate=()=>true,minVotes=2}={}){const votes=new Map();
+ for(const ang of angles){const rad=ang*Math.PI/180,nx=-Math.sin(rad),ny=Math.cos(rad),ext=(Math.abs(nx)*w+Math.abs(ny)*h)*span/2;
+  for(let k=0;k<offsets;k++){const o=offsets===1?0:(k/(offsets-1)*2-1)*ext,cx=w/2+nx*o,cy=h/2+ny*o;const vals=sampleLine(lum,w,h,cx,cy,ang);if(vals.length<80)continue;const s=tryLine(vals);if(!s||!validate(s))continue;
+   const v=(votes.get(s)||0)+1;votes.set(s,v);if(v>=minVotes)return {digits:s,len:s.length,angle:ang,votes:v};}}
+ return null;}
+/* RGBA -> luminancia (0-255) */
+export function toLuminance(rgba,w,h){const o=new Uint8Array(w*h);for(let i=0,p=0;p<w*h;i+=4,p++)o[p]=(rgba[i]*77+rgba[i+1]*150+rgba[i+2]*29)>>8;return o;}

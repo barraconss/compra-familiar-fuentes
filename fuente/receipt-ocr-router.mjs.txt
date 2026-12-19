@@ -1,16 +1,28 @@
-/* v0.18 CANDIDATA (NO desplegada): selector de lector. Por defecto SIGUE el lector estandar (Tesseract, v0.17.0). El lector avanzado (Paddle tiny) solo se usa si
-   la persona lo eligio Y lo descargo, y solo para fotos (los PDF siguen por pdf.js/Tesseract). Cualquier fallo del avanzado -> cae al estandar con aviso; si el avanzado
-   no deja el total VERIFICADO se anade tambien la lectura estandar y el analizador elige (las protecciones frente a importes falsos son las mismas para ambos). */
-const KEY='cf_ocr_engine';
-export function getEnginePref(){try{return localStorage.getItem(KEY)==='paddle'?'paddle':'tesseract';}catch{return 'tesseract';}}
-export function setEnginePref(v){try{localStorage.setItem(KEY,v==='paddle'?'paddle':'tesseract');}catch{}}
+/* v0.20 CANDIDATA (NO desplegada): selector de lector. El lector AVANZADO (PaddleOCR PP-OCRv6 tiny) es el PREFERIDO cuando esta descargado (en las pruebas automatizadas acierta mucho mas que Tesseract);
+   la descarga (~29 MB) sigue siendo una accion EXPLICITA de la persona y Tesseract (incluido, sin descarga) sigue siendo el lector de respaldo: se usa si el avanzado no esta descargado, si falla,
+   si la persona eligio «Estandar», con PDF, o como segunda lectura cuando el avanzado no deja el total VERIFICADO.
+   PROTECCION DE MEMORIA: si la pestana se cierra/recarga MIENTRAS el avanzado esta leyendo (tipico de un movil con poca RAM), la siguiente vez se desactiva el avanzado y se avisa. */
+const KEY='cf_ocr_engine',RUN='cf_ocr_paddle_running',NOTE='cf_ocr_crash_note';
+const ls=()=>{try{return window.localStorage;}catch{return null;}};
+/* POCA RAM: el avanzado llega a ~1 GB de pico. En un dispositivo que declara <= 4 GB (navigator.deviceMemory) NO es el lector por defecto: solo se usa si la persona lo elige expresamente. */
+export function lowMemoryDevice(){try{const d=navigator.deviceMemory;return !!d&&d<=4;}catch{return false;}}
+export function getEnginePref(){try{const v=ls().getItem(KEY);if(v==='tesseract'||v==='paddle')return v;}catch{}return lowMemoryDevice()?'tesseract':'paddle';} /* sin eleccion guardada = avanzado (si esta descargado y el dispositivo no es de poca RAM) */
+export function hasExplicitEngineChoice(){try{return ls().getItem(KEY)!==null;}catch{return false;}}
+export function setEnginePref(v){try{ls().setItem(KEY,v==='paddle'?'paddle':'tesseract');}catch{}}
 export function paddleEnabled(){try{return window.CF_CONFIG?.paddle===true||window.CF_SYNC_CONFIG?.paddle===true;}catch{return false;}}
+/* se llama al arrancar: si quedo la marca de «leyendo con el avanzado», la pestana murio durante la lectura */
+export function checkPaddleCrash(){try{const s=ls();if(s&&s.getItem(RUN)){s.removeItem(RUN);s.setItem(KEY,'tesseract');s.setItem(NOTE,'1');return true;}}catch{}return false;}
+export function consumeCrashNote(){try{const s=ls();if(s&&s.getItem(NOTE)){s.removeItem(NOTE);return 'El lector avanzado se cerró inesperadamente durante una lectura (suele ser falta de memoria del teléfono): se ha desactivado y se usa el estándar. Puedes volver a activarlo en «Lector avanzado».';}}catch{}return '';}
 const isImage=f=>/^image\//.test(f&&f.type||'')||/\.(jpe?g|png)$/i.test(f&&f.name||'');
 export async function readTicketAuto(file,opts={}){let note=null;const std=async()=>{const {readTicket}=await import('./receipt-ocr-engine.mjs');return readTicket(file,opts);};
  if(paddleEnabled()&&getEnginePref()==='paddle'&&isImage(file)){
-  try{const P=await import('./receipt-ocr-paddle.mjs'),st=await P.paddleStatus();if(!st.installed)throw Error('el lector avanzado no está descargado');
-   const r=await P.readTicketPaddle(file,opts);
-   if(opts.accept&&!opts.accept(r.lines)){opts.onProgress&&opts.onProgress({status:'Total sin verificar: repasando con el lector estándar…'});try{const t=await std();return {...t,passes:[...r.passes,...(t.passes||[t.lines])],engine:'paddle+tesseract',stats:{...t.stats,paddleMs:r.stats.ms}};}catch(e2){if(/cancelada/.test(e2&&e2.message||''))throw e2;return r;}}
-   return r;}
-  catch(e){if(opts.signal&&opts.signal.aborted||/cancelada/.test(e&&e.message||''))throw e;note='El lector avanzado no funcionó ('+(e&&e.message||'error')+'): se usó el estándar.';opts.onProgress&&opts.onProgress({status:note});}}
+  let P=null,st=null;try{P=await import('./receipt-ocr-paddle.mjs');st=await P.paddleStatus();}catch{}
+  if(P&&st&&st.installed){const s=ls();
+   try{try{s&&s.setItem(RUN,'1');}catch{}
+    const r=await P.readTicketPaddle(file,{...opts,timeoutMs:opts.paddleTimeoutMs});
+    if(opts.accept&&!opts.accept(r.lines)){opts.onProgress&&opts.onProgress({status:'Total sin verificar: repasando con el lector estándar…'});try{s&&s.removeItem(RUN);}catch{}try{const t=await std();return {...t,passes:[...r.passes,...(t.passes||[t.lines])],engine:'paddle+tesseract',stats:{...t.stats,paddleMs:r.stats.ms}};}catch(e2){if(/cancelada/.test(e2&&e2.message||''))throw e2;return r;}}
+    return r;}
+   catch(e){if(opts.signal&&opts.signal.aborted||/cancelada/.test(e&&e.message||''))throw e;note='El lector avanzado no funcionó ('+(e&&e.message||'error')+'): se usó el estándar.';opts.onProgress&&opts.onProgress({status:note});}
+   finally{try{s&&s.removeItem(RUN);}catch{}}}
+  /* no descargado: se usa el estandar SIN avisos de error (el panel «Lector avanzado» recomienda descargarlo) */}
  const t=await std();t.engine='tesseract';if(note)t.fallback=note;return t;}
