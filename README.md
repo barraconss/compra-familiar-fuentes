@@ -1,10 +1,10 @@
-# Compra Familiar v0.18.3 — Código experimental para lectura y estudio
+# Compra Familiar v0.20.0 — Código experimental para lectura y estudio
 
-**Edición v0.18.3-lectura-r1 · 24/11/2026**
+**Edición v0.20.0 · 19/12/2026** (misma versión que la aplicación desplegada, BUILD `de4ef489f15e`)
 
-Compra Familiar organiza listas, compras y tickets. Esta edición contiene 28 fuentes de JavaScript, HTML y configuración web. Los archivos se ofrecen como texto para facilitar su lectura y revisión. Para ejecutar o instalar la aplicación hacen falta recursos, configuración y dependencias adicionales.
+Compra Familiar organiza listas, compras y tickets. Esta edición contiene 33 fuentes de JavaScript, HTML y configuración web. Los archivos se ofrecen como texto para facilitar su lectura y revisión. Para ejecutar o instalar la aplicación hacen falta recursos, configuración y dependencias adicionales.
 
-Abre un archivo de la lista inferior. La vista del repositorio permite seleccionar texto o copiar el archivo. Consulta el [inventario](INVENTARIO_SHA256.json), el [historial](CAMBIOS.md) y la [versión](VERSION.json). Contrasta el SHA-256 del ZIP con el registro externo de la publicación.
+Abre un archivo de la lista inferior. La vista del repositorio permite seleccionar texto o copiar el archivo. El **paquete completo saneado** (código, licencias, documentación, pruebas e inventario) está en la [versión v0.20.0](https://github.com/barraconss/compra-familiar-fuentes/releases/tag/v0.20.0) (ZIP, SHA-256 `9F45AE292ED9C2AC0C9F1ACD2891058FEDF21114B4ED725C262A6E37E5352C87`). Consulta el [inventario](INVENTARIO_SHA256.json), el [historial](CAMBIOS.md) y la [versión](VERSION.json). Contrasta el SHA-256 del ZIP con el registro externo de la publicación.
 
 Para proponer una mejora, indica versión, archivo y líneas, qué cambia y cómo se comprobó con datos ficticios. Comparte material propio o que tengas derecho a aportar. Toda integración y atribución requiere revisión y acuerdo posterior. Consulta las [instrucciones de colaboración](CONTRIBUTING.md).
 
@@ -19,6 +19,11 @@ Quedan fuera datos, credenciales, configuración de sincronización, bibliotecas
 - [app-06.js](fuente/app-06.js.txt)
 - [app-07.js](fuente/app-07.js.txt)
 - [app-08.js](fuente/app-08.js.txt)
+- [barcode-core.mjs](fuente/barcode-core.mjs.txt)
+- [barcode-decode.mjs](fuente/barcode-decode.mjs.txt)
+- [barcode-scan.mjs](fuente/barcode-scan.mjs.txt)
+- [barcode-ui.mjs](fuente/barcode-ui.mjs.txt)
+- [catalog-off.mjs](fuente/catalog-off.mjs.txt)
 - [cf-dialog.mjs](fuente/cf-dialog.mjs.txt)
 - [family-ui.mjs](fuente/family-ui.mjs.txt)
 - [index.html](fuente/index.html.txt)

@@ -1,8 +1,9 @@
 {
-  "upstream": "v0.18.3",
-  "edition": "v0.18.3-lectura-r1",
-  "date": "2026-11-24",
-  "files": 28,
-  "archive": "Compra_Familiar_v0.18.3_lectura_r1_publicacion.zip",
-  "licenseEffective": "MIT"
+    "upstream":  "v0.20.0",
+    "edition":  "v0.20.0",
+    "date":  "2026-12-19",
+    "files":  33,
+    "archive":  "COMPRA_FAMILIAR_PAQUETE_DESARROLLO_v0.20.0.zip",
+    "licenseEffective":  "MIT",
+    "build":  "de4ef489f15e"
 }
